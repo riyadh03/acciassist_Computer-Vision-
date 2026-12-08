@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+
+computer-vision/SYNDCAR/
+computer-vision/SYNDCAR.zip
+computer-vision/datasets/raw/
+computer-vision/processed/
+computer-vision/runs/
+computer-vision/weights/
