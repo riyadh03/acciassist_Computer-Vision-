@@ -7,6 +7,10 @@ __pycache__/
 .ipynb_checkpoints/
 .venv/
 venv/
+.pytest_cache/
+.coverage
+frontend/node_modules/
+frontend/dist/
 
 computer-vision/SYNDCAR/
 computer-vision/SYNDCAR.zip

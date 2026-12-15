@@ -3,9 +3,111 @@
 
 **Project type:** Academic project — Computer Vision, Intelligent Application Development & Deployment, MLOps  
 **Initial target market:** Morocco  
-**Status:** Concept and architecture planning
+**Status:** Architecture defined; frontend and API starter skeleton created
 
 > This document describes the proposed system. Features, technologies, and workflows are targets for development, not claims that they are already implemented or validated.
+
+## Start here
+
+| I want to… | Go to… |
+|---|---|
+| Understand the application flow | [Architecture diagram](#architecture-at-a-glance) |
+| Understand YOLO training | [Training in brief](#yolo-training-in-brief) |
+| Run the starter application | [Run locally](#run-the-starter-locally) |
+| Explore the full project design | [System architecture](#8-system-architecture) |
+
+### Architecture at a glance
+
+<details>
+<summary><strong>Architecture diagram</strong></summary>
+
+```mermaid
+flowchart LR
+    Driver[Driver] --> Browser[Browser]
+    Browser --> Gateway[Traefik]
+    Gateway -->|Frontend routes| Frontend[React + Vite]
+    Gateway -->|/api routes| API[FastAPI API]
+
+    API -. future persistence .-> DB[(PostgreSQL)]
+    API -. future file storage .-> Storage[(MinIO)]
+    API -. future analysis job .-> Queue[(Redis / RQ)]
+    Queue -. future worker .-> Worker[Python worker]
+    Worker --> Inference[YOLO inference package]
+    Weights[best.pt model weights] --> Inference
+
+    Dataset[SYNDCAR images and labels] --> Notebook[Offline training notebook]
+    Notebook --> Weights
+
+    API -. future metrics .-> Prometheus[Prometheus]
+    Prometheus --> Grafana[Grafana dashboards]
+    API -. future logs .-> Loki[Loki log store]
+    Worker -. future logs .-> Loki
+
+    classDef starter fill:#e7f5eb,stroke:#27844d,color:#163d27
+    classDef planned fill:#f2f3f5,stroke:#818895,color:#333
+    class Browser,Gateway,Frontend,API,Dataset,Notebook starter
+    class DB,Storage,Queue,Worker,Inference,Weights,Prometheus,Grafana,Loki planned
+```
+
+**Green** means present in the current starter or training workflow. **Grey** means planned integration: the database, object store, queue, worker, model-serving path, and monitoring are not wired into the API yet.
+
+</details>
+
+### YOLO training in brief
+
+<details>
+<summary><strong>Training explanation</strong></summary>
+
+The notebook prepares labeled images, starts from pretrained YOLO weights, then adjusts those weights using the annotations:
+
+1. **Damage detection:** image annotations are rectangles around four visible-damage classes. The starting model is `yolov8n.pt`.
+2. **Vehicle-part segmentation:** annotations are polygons for 28 vehicle-part classes. The starting model is `yolov8n-seg.pt`.
+3. Each training *epoch* is another pass over the training examples. Validation helps select a checkpoint; the held-out test split is for final evaluation.
+4. The resulting `best.pt` is used later for inference. Inference predicts on new images; it does not train the model.
+
+The two experiments are separate. If both run flags are enabled, the notebook runs them one after the other. SYNDCAR does not include damage masks, so the part-segmentation experiment is **not** damage segmentation. The data shows Citroën Ami vehicles and is only a small pipeline/demo baseline, not proof of generalization to other cars.
+
+See the [training notebook](computer-vision/notebooks/01_syndcar_training.ipynb) and [training notes](docs/architecture.md#7-training-baseline-and-dataset-limits).
+
+</details>
+
+### Run the starter locally
+
+<details>
+<summary><strong>Launch instructions</strong></summary>
+
+Requirements: Docker Desktop with Docker Compose.
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Then open `http://localhost:8080`. The API health check is at `/api/health`, and its OpenAPI page is at `/docs`.
+
+The starter currently displays a frontend and verifies that it can reach the API. Uploads, authentication, database persistence, analysis jobs, YOLO inference, metrics, and centralized logs are future work. The sample `.env` values are for local development only.
+
+</details>
+
+## Contents
+
+- [1. Project Overview](#1-project-overview)
+- [2. Project Objectives](#2-project-objectives)
+- [3. Safety and Scope](#3-safety-and-scope)
+- [4. Target User](#4-target-user)
+- [5. Main Application Workflow](#5-main-application-workflow)
+- [6. Computer Vision Module](#6-computer-vision-module)
+- [7. Intelligent Application Module](#7-intelligent-application-module)
+- [8. System Architecture](#8-system-architecture)
+- [9. Proposed Database Entities](#9-proposed-database-entities)
+- [10. Proposed API](#10-proposed-api)
+- [11. MLOps Workflow](#11-mlops-workflow)
+- [12. Security and Privacy](#12-security-and-privacy)
+- [13. Development Roadmap](#13-development-roadmap)
+- [14. MVP Definition](#14-mvp-definition)
+- [15. Repository Structure](#15-repository-structure)
+- [16. Expected Deliverables](#16-expected-deliverables)
+- [17. Project Vision](#17-project-vision)
 
 ---
 
@@ -339,6 +441,8 @@ Potential sources include versioned claims procedures, checklists, policy/produc
 
 The assistant may summarize a file or identify potentially missing documents for human verification. It must not decide fault, coverage, claim acceptance, compensation, or repair costs, and must not silently alter dossier data or model predictions. This is a proposed capability only; no insurer integration or RAG service is implemented yet.
 
+**Insurance source status:** “Assurance X” is a placeholder, not a confirmed partner. No insurer-specific contracts, policy terms, or claims procedures are currently included in the project materials. Obtain approved source documents and authorization before designing or testing insurance-specific answers; do not infer a person's coverage from vehicle or damage data.
+
 ---
 
 ## 8. System Architecture
@@ -433,7 +537,33 @@ SYNDCAR does not include damage masks, so it cannot train the damage-segmentatio
 
 **Docker and Docker Compose**
 
-Used to run the application services in a reproducible environment.
+Use Docker Compose to run the application components reproducibly. A Compose service is a container and is not automatically a microservice: keep the API modular at first, and split a module into an independently deployed service only when it has a clear boundary or scaling need.
+
+#### Proposed deployment and operations extensions
+
+These are design targets, not currently implemented or validated features:
+
+| Concern | Proposed approach |
+|---|---|
+| Entry point / API gateway | Put Traefik in front of the API for HTTP routing and, when needed, TLS termination. Keep application authorization in the API. |
+| Container networking | Let services discover each other through Docker Compose DNS using service names on a private Compose network; avoid hard-coded container IP addresses. |
+| Configuration | Inject per-environment settings through Compose environment variables and an uncommitted local `.env` file. Do not commit credentials or secrets. |
+| Service-to-service HTTP | Use HTTPX when Python code needs to call another HTTP service. HTTPX is an HTTP client, not an API gateway or load balancer. |
+| Admin access | Enforce administrator permissions with authenticated roles and authorization checks in the API. An admin screen is a client of those protected API routes, not a security boundary by itself. |
+| Metrics and dashboards | Expose application and worker metrics for Prometheus to collect, then visualize them in Grafana. Track API latency/errors, queue depth, and job duration/failures. |
+| Logs | Write structured logs to standard output and centralize/visualize them with a log stack such as Loki and Grafana. Exclude credentials, tokens, and unnecessary personal or accident data. |
+| Load balancing | Traefik can distribute requests across multiple stateless API replicas. Scale workers separately for queued inference jobs; do not scale the database or storage as if they were stateless API containers. |
+| Cache | Redis is already proposed for the background job queue. Consider using it for cache only when there is a measured need, with expiry and invalidation rules; PostgreSQL remains the source of truth. Do not cache sensitive dossier data without explicit access-control and privacy safeguards. |
+
+#### Suggested implementation order
+
+1. Establish the Compose network, service names, environment configuration, and health checks.
+2. Add Traefik routing to the API and verify that authorization remains enforced by the API.
+3. Add role-based administrator access and audit relevant privileged actions.
+4. Add structured application/worker logs and basic metrics with dashboards.
+5. Test API and worker replicas independently; add Redis caching only for a justified use case.
+
+Keep the first version simple: API, database, object storage, Redis queue, and worker can be separate Compose services without making every module a separately deployed microservice. See [the detailed architecture](docs/architecture.md) for the initial component design and boundaries.
 
 ---
 
@@ -683,65 +813,27 @@ The project should prioritize a reliable end-to-end workflow over a large number
 
 ## 15. Repository Structure
 
-The proposed repository structure is:
+The current starter structure separates the user interface, API, infrastructure, and offline model experiments:
 
 ```text
 acciassist/
-│
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   ├── services/
-│   │   ├── hooks/
-│   │   └── types/
-│   ├── public/
-│   └── package.json
-│
-├── backend/
-│   ├── app/
-│   │   ├── api/
-│   │   ├── core/
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   ├── services/
-│   │   ├── database/
-│   │   └── main.py
-│   ├── tests/
-│   └── requirements.txt
-│
+├── frontend/                     React + TypeScript + Vite starter
+│   └── src/api/client.ts         Typed API client
+├── backend/                      FastAPI starter and health test
+│   └── app/api/routes/health.py  Initial API route
 ├── computer-vision/
-│   ├── datasets/
-│   │   └── raw/                  # Downloaded data; excluded from Git
+│   ├── SYNDCAR/                  # Local source data; excluded from Git
+│   ├── processed/                # Prepared YOLO splits; excluded from Git
 │   ├── notebooks/
-│   │   └── 01_syndcar_training.ipynb
-│   ├── configs/
-│   ├── src/
-│   │   ├── preprocessing/
-│   │   ├── training/
-│   │   ├── evaluation/
-│   │   ├── inference/
-│   │   └── postprocessing/
-│   ├── weights/
-│   └── README.md
-│
-├── mlops/
-│   ├── dvc/
-│   ├── mlflow/
-│   ├── pipelines/
-│   └── monitoring/
-│
+│   └── runs/                     # Training outputs; excluded from Git
 ├── docs/
-│   ├── architecture.md
-│   ├── api.md
-│   ├── dataset.md
-│   └── safety-and-privacy.md
-│
-├── docker-compose.yml
-├── .env.example
-├── .gitignore
+│   └── architecture.md
+├── docker-compose.yml            Local gateway and infrastructure
+├── .env.example                  Local configuration template
 └── README.md
 ```
+
+The starter currently checks frontend-to-API connectivity. Dossier management, database access, authentication, uploads, the inference worker, monitoring, and log aggregation are follow-on modules; their boundaries are described in [docs/architecture.md](docs/architecture.md).
 
 Large datasets, model weights, accident photos, videos, training runs, and generated reports must not be committed directly to Git.
 

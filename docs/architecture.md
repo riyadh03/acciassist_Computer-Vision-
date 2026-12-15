@@ -123,11 +123,27 @@ Do not use the supplied `prepare_dataset.py` unchanged: its YOLO config points t
 
 Notebook: [`computer-vision/notebooks/01_syndcar_training.ipynb`](../computer-vision/notebooks/01_syndcar_training.ipynb)
 
+### YOLO training in plain language
+
+The notebook prepares examples and labels, then starts one training run for each task whose `RUN_*_TRAINING` switch is set to `True`. If both are enabled, the notebook runs them one after the other; it does not train both models simultaneously.
+
+1. A labeled image tells YOLO the object class and where it is: a rectangle for damage detection, or a polygon for vehicle-part segmentation.
+2. YOLO starts from general-purpose pretrained weights (`yolov8n.pt` for detection and `yolov8n-seg.pt` for segmentation), rather than learning all visual features from zero.
+3. During training, the model predicts on training images, compares its predictions with the labels, and updates its weights over repeated epochs.
+4. Validation images help monitor training and select a checkpoint. The held-out test split is for final evaluation, not for tuning the model.
+5. The resulting `best.pt` file contains learned weights. The application can load those weights later for inference; inference makes predictions but does not train or update the model.
+
+The damage experiment learns damage **detection**, not damage-mask segmentation. The parts experiment learns vehicle-part segmentation and is a distinct task.
+
 ## 8. Repository layout
 
 ```text
-frontend/                         React client
-backend/                          FastAPI API and worker
+frontend/                         React + TypeScript + Vite client
+  src/api/                        Typed HTTP client
+backend/                          FastAPI API
+  app/api/routes/                 Versioned API route modules
+  tests/                          Backend tests
+docker-compose.yml                Local gateway and infrastructure services
 computer-vision/
   SYNDCAR/                          Local source dataset (ignored by Git)
   processed/                        Prepared YOLO splits (ignored by Git)
@@ -136,8 +152,9 @@ computer-vision/
   runs/                            Training outputs (ignored by Git)
   weights/                         Exported model artifacts (ignored by Git)
 docs/architecture.md               This architecture
-docker-compose.yml                 Local services
 ```
+
+The application starter currently includes a frontend shell, an API health endpoint, and local Compose definitions. Dossier routes, database persistence, authentication, file upload, job processing, model inference, metrics, and centralized logs remain future implementation work. The Docker Compose gateway uses the local Docker provider; do not expose its Docker socket or development dashboard to untrusted networks.
 
 ## 9. Suggested implementation order
 
